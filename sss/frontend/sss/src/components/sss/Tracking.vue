@@ -16,20 +16,34 @@
             <div id="tracking-list-controller-container">
               <div class="tool-slice row collapse">
                 <div class="small-12">
-                  <!-- TODO: Older filters 
-                <div class="expanded button-group">
-                  <a
-v-for="(t, index) in tools | filterIf 'showName' undefined" :key="index" class="button button-tool" :class="{'selected': t.name == annotations.tool.name}"
-                    @click="annotations.setTool(t)" :title="t.label">{{{ annotations.icon(t) }}}</a>
-                </div>
-                <div class="row resetmargin">
-                  <div v-for="(t, index) in tools | filterIf 'showName' true" :key="index" class="small-6" :class="{'rightmargin': index % 2 === 0}" >
+                  <div class="expanded button-group">
                     <a
-class="expanded secondary button" :class="{'selected': t.name == annotations.tool.name}" @click="annotations.setTool(t)"
-                      :title="t.label">{{{ annotations.icon(t) }}} {{ t.label }}</a>
+                      v-for="(t, index) in toolsWithoutNames"
+                      :key="index"
+                      class="button button-tool"
+                      :class="{ selected: t.name == annotations.tool.name }"
+                      :title="t.label"
+                      @click="annotations.setTool(t)"
+                      >{{ annotations.icon(t) }}</a
+                    >
+                  </div>
+                  <div class="row resetmargin">
+                    <div
+                      v-for="(t, index) in toolsWithNames"
+                      :key="index"
+                      class="small-6"
+                      :class="{ rightmargin: index % 2 === 0 }"
+                    >
+                      <a
+                        class="expanded secondary button"
+                        :class="{ selected: t.name == annotations.tool.name }"
+                        :title="t.label"
+                        @click="annotations.setTool(t)"
+                        >{{ annotations.icon(t) }} {{ t.label }}</a
+                      >
+                    </div>
                   </div>
                 </div>
-                --></div>
               </div>
               <div class="row">
                 <div class="small-9 columns">
@@ -61,7 +75,12 @@ class="expanded secondary button" :class="{'selected': t.name == annotations.too
                     style="cursor: pointer"
                     @click="showToggles = !showToggles"
                     ><i
-                      class="fa {{showToggles?'fa-angle-double-up':'fa-angle-double-down'}}"
+                      :class="[
+                        'fa',
+                        showToggles
+                          ? 'fa-angle-double-up'
+                          : 'fa-angle-double-down',
+                      ]"
                       aria-hidden="true"
                     ></i>
                     Toggles</span
@@ -354,9 +373,8 @@ class="expanded secondary button" :class="{'selected': t.name == annotations.too
                       class="span2"
                       placeholder="YYYY-MM-DD HH:mm"
                       :min="minDate"
-                      :max="maxDate"
+                      :max="historyToDate || maxDate"
                       :disabled="historyRange !== '-1'"
-                      readonly
                     />
                   </div>
                   <div class="small-5">
@@ -380,8 +398,9 @@ class="expanded secondary button" :class="{'selected': t.name == annotations.too
                       v-model="historyToDate"
                       class="span2"
                       placeholder="YYYY-MM-DD HH:mm"
+                      :min="historyFromDate || minDate"
+                      :max="maxDate"
                       :disabled="historyRange !== '-1'"
-                      readonly
                     />
                   </div>
                   <div class="small-3"></div>
@@ -419,7 +438,7 @@ class="expanded secondary button" :class="{'selected': t.name == annotations.too
                         )
                       "
                       title="Edit resource"
-                      :href="`${env.resourceTrackingService}}/devices/${f.get('id')}/update/`"
+                      :href="`${env.resourceTrackingService}/devices/${f.get('id')}/update/`"
                       :target="env.resourceTrackingService"
                       class="button tiny secondary float-right"
                       @click.stop.prevent="editResource($event)"
@@ -428,7 +447,7 @@ class="expanded secondary button" :class="{'selected': t.name == annotations.too
 
                     <div class="feature-title">
                       <img
-                        id="device-icon-{{f.get('id')}}"
+                        :id="`device-icon-${f.get('id')}`"
                         class="feature-icon"
                         :src="featureIconSrc(f)"
                       />
@@ -465,9 +484,17 @@ import { containsCoordinate } from 'ol/extent';
 import Point from 'ol/geom/Point';
 import LineString from 'ol/geom/LineString';
 
+import { unByKey } from 'ol/Observable';
+
 import { editResource, getDateRange, nextDate, checkPermission } from '@/utils';
 
 import env from '@/config/env';
+
+import {
+  TRACKING_FIELDS,
+  RIN_SYMBOLS,
+  TRACKING_TINTS,
+} from '@/config/tracking';
 
 import directionSvg from '@/assets/symbols/device/direction.svg';
 import externalDSvg from '@/assets/symbols/device/external_d.svg';
@@ -501,11 +528,12 @@ export default {
       externalDSvg,
       dfesGenericSvg,
       externalESvg,
+      fields: TRACKING_FIELDS,
+      rinSymbols: RIN_SYMBOLS,
+      tints: TRACKING_TINTS,
     };
   },
   data() {
-    const fill = '#ff6600';
-    const stroke = '#7c3100';
     return {
       env,
       trackingStatus: null,
@@ -517,20 +545,6 @@ export default {
       sourceflag: 3,
       tools: [],
       historyRange: '21001',
-      fields: [
-        'id',
-        'registration',
-        'rin_display',
-        'deviceid',
-        'symbol',
-        'district_display',
-        'usual_driver',
-        'callsign_display',
-        'usual_location',
-        'current_driver',
-        'contractor_details',
-        'source_device_type',
-      ],
       features: new Collection(),
       extentFeaturesSize: 0,
       featureLabelDisabled: false,
@@ -538,48 +552,15 @@ export default {
       clippedFeatures: [],
       historyFromDate: '',
       historyToDate: '',
-      tints: {
-        red: [
-          [fill, '#ed2727'],
-          [stroke, '#480000'],
-        ],
-        orange: [
-          [fill, '#ff6600'],
-          [stroke, '#562200'],
-        ],
-        yellow: [
-          [fill, '#ffd700'],
-          [stroke, '#413104'],
-        ],
-        green: [
-          [fill, '#71c837'],
-          [stroke, '#1b310d'],
-        ],
-        selected: [
-          ['#000000', '#2199e8'],
-          [stroke, '#2199e8'],
-          [fill, '#ffffff'],
-        ],
-      },
       revision: 1,
       selectRevision: 1,
       featureCollection: null,
-      rinSymbols: [
-        'heavy duty',
-        'gang truck',
-        'dozer',
-        'loader',
-        'grader',
-        'tender',
-        'float',
-      ],
       resolutionChanged: null,
       styleWithDirection: null,
       debouncedUpdateFeatureFilter: null,
       debouncedUpdateCQLFilter: null,
       debouncedUpdateViewport: null,
-      historyToDatePicker: null,
-      historyFromDatePicker: null,
+      trackingListenerKeys: [],
     };
   },
   computed: {
@@ -658,6 +639,13 @@ export default {
         this.selectedFeatures.getLength() &&
         this.historyFromDate !== ''
       );
+    },
+    toolsWithoutNames() {
+      return this.tools.filter((tool) => tool.showName === undefined);
+    },
+
+    toolsWithNames() {
+      return this.tools.filter((tool) => tool.showName === true);
     },
     showOtherExternalResource: {
       get() {
@@ -774,12 +762,6 @@ export default {
     historyRange() {
       this.changeHistoryRange();
     },
-    historyFromDate() {
-      this.changeHistoryFromDate();
-    },
-    historyToDate() {
-      this.changeHistoryToDate();
-    },
   },
   mounted() {
     const vm = this;
@@ -788,59 +770,6 @@ export default {
       'Resource Tracking Component',
     );
     vm.featureCollection = new Collection();
-
-    vm.trackingStatus.phaseBegin('initialize', 20, 'Initialize');
-
-    // TODO: Native DateTimeInput replacement currently used.
-    // Review whether we want to restore:
-    // - custom << and >> navigation arrows
-    // - minuteStep behaviour
-    // - any other Foundation Datepicker UX features
-    //
-    // Original code:
-    //
-    // $("#historyFromDate").fdatepicker({
-    //   format: "yyyy-mm-dd hh:ii",
-    //   disableDblClickSelection: true,
-    //   leftArrow: "<<",
-    //   rightArrow: ">>",
-    //   startDate: moment().subtract(10, "years").format("YYYY-MM-DD") + " 00:00",
-    //   endDate: moment().format("YYYY-MM-DD") + " 23:59",
-    //   pickTime: true,
-    //   minuteStep: 1,
-    // });
-
-    try {
-      this.historyFromDatePicker = $('#historyFromDate').data().datepicker;
-    } catch (ex) {
-      console.log(ex);
-      this.historyFromDatePicker = null;
-    }
-
-    // TODO: Native DateTimeInput replacement currently used.
-    // Review whether we want to restore:
-    // - custom << and >> navigation arrows
-    // - minuteStep behaviour
-    // - any other Foundation Datepicker UX features
-    //
-    // Original code:
-    //
-    // $("#historyToDate").fdatepicker({
-    //   format: "yyyy-mm-dd hh:ii",
-    //   disableDblClickSelection: true,
-    //   leftArrow: "<<",
-    //   rightArrow: ">>",
-    //   startDate: moment().subtract(10, "years").format("YYYY-MM-DD") + " 00:00",
-    //   endDate: moment().format("YYYY-MM-DD") + " 23:59",
-    //   pickTime: true,
-    //   minuteStep: 1,
-    // });
-
-    try {
-      this.historyToDatePicker = $('#historyToDate').data().datepicker;
-    } catch {
-      this.historyToDatePicker = null;
-    }
 
     this.changeHistoryRange();
 
@@ -1053,14 +982,6 @@ export default {
       return returnLabel;
     };
 
-    vm.trackingStatus.phaseBegin(
-      'load_resources',
-      30,
-      'Load resources',
-      false,
-      true,
-    );
-
     const _addResourceFunc = addResourceFunc(
       resourceTrackingStyleFunc(env.resourceTrackingLiveLayer),
     );
@@ -1240,13 +1161,18 @@ export default {
         },
       },
     );
-
-    vm.trackingStatus.phaseEnd('initialize');
-
-    vm.trackingStatus.phaseBegin('gk-init', 30, "Listen 'gk-init' event");
   },
   beforeUnmount() {
     this.debouncedUpdateFeatureFilter?.cancel();
+    this.debouncedUpdateViewport?.cancel();
+    this.debouncedUpdateCQLFilter?.cancel();
+    this.resolutionChanged?.cancel();
+
+    this.trackingListenerKeys.forEach((key) => {
+      unByKey(key);
+    });
+
+    this.trackingListenerKeys = [];
   },
   methods: {
     editResource,
@@ -1256,44 +1182,45 @@ export default {
     initialiseTracking() {
       const vm = this;
 
-      vm.map.olMap.getView().on('propertychange', () => {
-        vm.updateViewport();
-      });
+      if (vm.trackingListenerKeys.length === 0) {
+        vm.trackingListenerKeys.push(
+          vm.map.olMap.getView().on('propertychange', () => {
+            vm.updateViewport();
+          }),
+        );
 
-      /*var layersAdded = global.debounce(function () {
-          var mapLayer = vm.trackingMapLayer
-          if (!mapLayer) { return }
-          if (!mapLayer.get('tracking')) {
-            mapLayer.set('tracking', mapLayer.getSource().on('loadsource', viewChanged))
-          }
-        }, 100)
-        vm.map.olMap.getLayerGroup().on('change', layersAdded)
-        layersAdded()*/
+        vm.trackingListenerKeys.push(
+          vm.selectedFeatures.on('add', () => {
+            vm.selectRevision += 1;
+          }),
+          vm.selectedFeatures.on('remove', () => {
+            vm.selectRevision += 1;
+          }),
+        );
 
-      vm.selectedFeatures.on('add', () => {
-        vm.selectRevision += 1;
-      });
-      vm.selectedFeatures.on('remove', () => {
-        vm.selectRevision += 1;
-      });
+        vm.trackingListenerKeys.push(
+          vm.map.olMap.on('removeLayer', (ev) => {
+            if (ev.mapLayer.get('id') === env.resourceTrackingLiveLayer) {
+              vm.features.clear();
+              vm.featureCollection.clear();
+            }
+          }),
+        );
 
-      vm.map.olMap.on('removeLayer', (ev) => {
-        if (ev.mapLayer.get('id') === env.resourceTrackingLiveLayer) {
-          vm.features.clear();
-          vm.featureCollection.clear();
-        }
-      });
+        vm.resolutionChanged = debounce(() => {
+          vm.featureLabelDisabled =
+            vm.map.olMap.getView().getResolution() >= 0.003;
+          vm.featureDirDisabled =
+            vm.map.olMap.getView().getResolution() >= 0.003;
+        }, 200);
 
-      vm.resolutionChanged = debounce(() => {
-        vm.featureLabelDisabled =
-          vm.map.olMap.getView().getResolution() >= 0.003;
-        vm.featureDirDisabled = vm.map.olMap.getView().getResolution() >= 0.003;
-      }, 200);
-
-      vm.resolutionChanged();
-      vm.map.olMap.getView().on('change:resolution', () => {
         vm.resolutionChanged();
-      });
+        vm.trackingListenerKeys.push(
+          vm.map.olMap.getView().on('change:resolution', () => {
+            vm.resolutionChanged();
+          }),
+        );
+      }
 
       $.each([vm.annotations.ui.defaultPan], (index, t) => {
         t.scope = t.scope || [];
@@ -1373,109 +1300,75 @@ export default {
       }
     },
     changeHistoryRange() {
+      const format = 'YYYY-MM-DDTHH:mm';
+
       if (this.historyRange === '-1') {
-        //customized
-        if (!this.historyFromDate) {
-          //fromDate is null, set to default value "Last hour"
-          const range = getDateRange(21001, 'YYYY-MM-DD HH:mm');
-          this.historyFromDate = range[0] || '';
-          if ((range[1] || '') !== this.historyToDate) {
-            this.historyToDate = range[1] || '';
-          } else {
-            this.changeHistoryToDate();
-          }
-        } else {
-          this.changeHistoryFromDate();
-          this.changeHistoryToDate();
+        // Preserve existing custom dates.
+        if (this.historyFromDate) {
+          return;
         }
-      } else {
-        const range = getDateRange(this.historyRange, 'YYYY-MM-DD HH:mm');
-        this.historyFromDate = range[0] || '';
-        this.historyToDate = range[1] || '';
-      }
-    },
-    changeHistoryFromDate() {
-      if (this.historyRange !== '-1') {
+
+        // Default custom range to the last hour.
+        const [from, to] = getDateRange(21001, format);
+
+        this.historyFromDate = from || '';
+        this.historyToDate = to || '';
         return;
       }
 
-      if (!this.historyToDatePicker) {
-        return;
-      }
+      const [from, to] = getDateRange(this.historyRange, format);
 
-      if (this.historyFromDate === '') {
-        this.historyToDatePicker.setStartDate(
-          `${moment().subtract(10, 'years').format('YYYY-MM-DD')} 00:00`,
-        );
-      } else {
-        this.historyToDatePicker.setStartDate(
-          `${moment(this.historyFromDate, 'YYYY-MM-DD HH:mm').format(
-            'YYYY-MM-DD',
-          )} 00:00`,
-        );
-      }
-    },
-    changeHistoryToDate() {
-      if (this.historyRange !== '-1') {
-        return;
-      }
-
-      if (!this.historyFromDatePicker) {
-        return;
-      }
-
-      if (this.historyToDate === '') {
-        this.historyFromDatePicker.setEndDate(
-          `${moment().format('YYYY-MM-DD')} 23:59`,
-        );
-      } else {
-        this.historyFromDatePicker.setEndDate(this.historyToDate);
-      }
+      this.historyFromDate = from || '';
+      this.historyToDate = to || '';
     },
     historyDateFilter() {
       if (this.historyRange !== '-1') {
-        //in predefined range, reset the historyFromDate and historyToDate
         this.changeHistoryRange();
       }
-      const startDate = this.historyFromDate
-        ? moment(this.historyFromDate, 'YYYY-MM-DD HH:mm', true)
-        : null;
-      if (startDate && !startDate.isValid()) {
-        throw 'From date is under changing.';
+
+      const parseDate = (value, label) => {
+        if (!value) {
+          return null;
+        }
+
+        const normalized = value.replace('T', ' ');
+        const date = moment(normalized, 'YYYY-MM-DD HH:mm', true);
+
+        if (!date.isValid()) {
+          throw new Error(`Invalid ${label} date.`);
+        }
+
+        return date;
+      };
+
+      const startDate = parseDate(this.historyFromDate, 'start');
+      const endDate = parseDate(this.historyToDate, 'end');
+
+      if (!startDate && !endDate) {
+        throw new Error('Please specify a history range.');
       }
 
-      const endDate =
-        this.historyToDate &&
-        this.historyToDate < moment().format('YYYY-MM-DD HH:mm')
-          ? moment(this.historyToDate, 'YYYY-MM-DD HH:mm', true)
-          : null;
-      if (endDate && !endDate.isValid()) {
-        throw 'To date is under changing.';
+      if (endDate?.isAfter(moment())) {
+        throw new Error('End date cannot be in the future.');
+      }
+
+      if (startDate && endDate && !startDate.isBefore(endDate)) {
+        throw new Error('Start date must be earlier than end date.');
+      }
+
+      const formatDate = (date) => date.utc().format('YYYY-MM-DDTHH:mm:ssZ');
+
+      if (startDate && endDate) {
+        return `seen BETWEEN '${formatDate(startDate)}' AND '${formatDate(
+          nextDate(endDate, 'YYYY-MM-DD HH:mm'),
+        )}'`;
       }
 
       if (startDate) {
-        if (endDate) {
-          if (startDate >= endDate) {
-            throw 'Start date must be earlier than end date.';
-          }
-          return `seen BETWEEN '${startDate
-            .utc()
-            .format('YYYY-MM-DDTHH:mm:ssZ')}' AND '${nextDate(
-            endDate,
-            'YYYY-MM-DD HH:mm',
-          )
-            .utc()
-            .format('YYYY-MM-DDTHH:mm:ssZ')}'`;
-        } else {
-          return `seen >= '${startDate.utc().format('YYYY-MM-DDTHH:mm:ssZ')}'`;
-        }
-      } else if (endDate) {
-        return `seen < '${nextDate(endDate, 'YYYY-MM-DD HH:mm')
-          .utc()
-          .format('YYYY-MM-DDTHH:mm:ssZ')}'`;
-      } else {
-        throw 'Please speicify history range.';
+        return `seen >= '${formatDate(startDate)}'`;
       }
+
+      return `seen < '${formatDate(nextDate(endDate, 'YYYY-MM-DD HH:mm'))}'`;
     },
     setSourceFlag(flag, show) {
       if (show === null || show === undefined) {
@@ -1495,14 +1388,13 @@ export default {
         this.showDFESResource &&
         this.showOtherExternalResource
       ) {
-        //if (this.showDBCAResource && this.showOtherExternalResource) {
         return null;
       } else if (
         !this.showDBCAResource &&
         !this.showDFESResource &&
         !this.showOtherExternalResource
       ) {
-        throw 'Please choose at least one resource source.';
+        throw new Error('Please choose at least one resource source.');
       }
       let filter = '';
       if (this.showDBCAResource) {
@@ -1634,78 +1526,71 @@ export default {
       }
     },
     updateCQLFilter(wait) {
-      const vm = this;
-
-      if (!vm.debouncedUpdateCQLFilter) {
-        vm.debouncedUpdateCQLFilter = debounce(function () {
-          try {
-            const { groupFilter } = vm;
-            let deviceFilter = '';
-            const sourceFilter = vm.getSourceFilter();
-            // filter by specific devices if "Show selected only" is enabled
-            if (vm.clippedOnly) {
-              if (vm.clippedFeatures.length > 0) {
-                deviceFilter = `deviceid in ('${vm.clippedFeatures.join("','")}')`;
-              } else {
-                vm.clippedOnly = false;
-              }
-            }
-            // CQL statement assembling logic
-            let cqlFilter = '';
-            if (deviceFilter) {
-              cqlFilter = deviceFilter;
-            } else if (groupFilter && sourceFilter) {
-              cqlFilter = `(${groupFilter}) and (${sourceFilter})`;
-            } else if (groupFilter) {
-              cqlFilter = groupFilter;
-            } else if (sourceFilter) {
-              cqlFilter = sourceFilter;
-            } else {
-              cqlFilter = '';
-            }
-            if (cqlFilter === vm.trackingLayer.cql_filter) {
-              //filter not changed
-              return;
-            }
-            vm.trackingLayer.cql_filter = this.rinSymbols;
-            //clear device filter or change other filter
-            vm.trackingMapLayer.set('updated', moment().toLocaleString());
-            vm.trackingMapLayer
-              .getSource()
-              .loadSource(deviceFilter ? 'querySavedSelection' : 'query');
-          } catch (ex) {
-            alert(ex);
-          }
-        }, 500);
+      if (!this.debouncedUpdateCQLFilter) {
+        this.debouncedUpdateCQLFilter = debounce(
+          () => this.applyCQLFilter(),
+          500,
+        );
       }
+
       if (wait === 0) {
-        vm.debouncedUpdateCQLFilter.call({ wait: 1 });
-      } else if (wait === undefined || wait === null) {
-        vm.debouncedUpdateCQLFilter();
+        this.debouncedUpdateCQLFilter.cancel();
+        this.applyCQLFilter();
       } else {
-        vm.debouncedUpdateCQLFilter.call({ wait });
+        this.debouncedUpdateCQLFilter();
       }
     },
-    historyCQLFilter() {
-      try {
-        const { historyLayer } = this;
-        const deviceFilter = `deviceid in ('${this.selectedFeatures
-          .getArray()
-          .map((o) => {
-            return o.get('deviceid');
-          })
-          .join("','")}')`;
-        historyLayer.cql_filter = `${deviceFilter}and ${this.historyDateFilter()}`;
-        if (this.catalogue.onLayerChange(historyLayer, true)) {
-          //Add history layer into the map. need to add to the hoverable
-          this.info.hoverable.push(this.historyMapLayer);
+    applyCQLFilter() {
+      const { groupFilter } = this;
+      let deviceFilter = '';
+      const sourceFilter = this.getSourceFilter();
+
+      if (this.clippedOnly) {
+        if (this.clippedFeatures.length > 0) {
+          deviceFilter = `deviceid in ('${this.clippedFeatures.join("','")}')`;
         } else {
-          //history layer is already turned on, manually load the history source
-          const source = this.map.getMapLayer(historyLayer).getSource();
-          source.loadSource('query');
+          this.clippedOnly = false;
         }
-      } catch (ex) {
-        alert(ex);
+      }
+
+      let cqlFilter = '';
+
+      if (deviceFilter) {
+        cqlFilter = deviceFilter;
+      } else if (groupFilter && sourceFilter) {
+        cqlFilter = `(${groupFilter}) and (${sourceFilter})`;
+      } else if (groupFilter) {
+        cqlFilter = groupFilter;
+      } else if (sourceFilter) {
+        cqlFilter = sourceFilter;
+      }
+
+      if (cqlFilter === this.trackingLayer.cql_filter) {
+        return;
+      }
+
+      this.trackingLayer.cql_filter = cqlFilter;
+
+      this.trackingMapLayer.set('updated', moment().toLocaleString());
+
+      this.trackingMapLayer
+        .getSource()
+        .loadSource(deviceFilter ? 'querySavedSelection' : 'query');
+    },
+    historyCQLFilter() {
+      const { historyLayer } = this;
+      const deviceFilter = `deviceid in ('${this.selectedFeatures
+        .getArray()
+        .map((feature) => feature.get('deviceid'))
+        .join("','")}')`;
+      historyLayer.cql_filter = `${deviceFilter} and ${this.historyDateFilter()}`;
+      if (this.catalogue.onLayerChange(historyLayer, true)) {
+        //Add history layer into the map. need to add to the hoverable
+        this.info.hoverable.push(this.historyMapLayer);
+      } else {
+        //history layer is already turned on, manually load the history source
+        const source = this.map.getMapLayer(historyLayer).getSource();
+        source.loadSource('query');
       }
     },
     featureFilter(f) {
